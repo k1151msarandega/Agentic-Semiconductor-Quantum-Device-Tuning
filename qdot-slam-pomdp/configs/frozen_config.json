@@ -1,0 +1,129 @@
+{
+ "version": "freeze-1.1",
+ "frozen_on": "2026-11-01",
+ "amended_on": "2026-11-02",
+ "amendments": [
+  "2026-11-02, before any fresh seed: Part B (reference posterior at n=5, 20, 120) is pre-registered on the first 60 fresh seeds only; MAP baselines, end-to-end tuners (with and without prior information) and the inference Part A are run on all 200.",
+  "2026-11-02, before any fresh seed was run: rejuvenation.rejuvenate / claim1_rmse now pass the filter's ASSUMED T and E_cm to the exact likelihood used by the moves (defaults 100 and 0.3, so default behaviour is unchanged; checked bit-identical on seed 128). Needed so the mismatch study tests a filter whose moves share its wrong assumptions."
+ ],
+ "method": {
+  "filter_variant": "samp_utB (ModelOptions likelihood_cov=R, thermal=kB, jacobian=jax, kalman_update=ekf, tempering=single, likelihood=mixture, kalman_noise=ut_slr, resample_kernel=legacy)",
+  "n_particles": 40,
+  "resample": "tempered (ESS-triggered), mu_jitter_scale 0.1",
+  "init": "matched, init_lambda 0.5",
+  "geometry_fix": "UT_FEASIBILITY=shrink (default): halve unscented offsets up to 8x until the geometry residual < 1e-6; centre never moved",
+  "rejuvenation": {
+   "checkpoints": [
+    10,
+    20,
+    40,
+    60,
+    80,
+    100,
+    120
+   ],
+   "sweeps": 24,
+   "proposal": "alternating cloud-scale RW (2.38^2/5 * adaptive scale * cov) and inflated global RW (0.15 * prior SD)",
+   "post_move_sigma": "0.25 * sample covariance",
+   "weights": "1/M",
+   "target": "exact generative-model posterior over ALL readings so far (ref_sampler.loglik + prior_logpdf)",
+   "infeasible_particles": "revert to pre-move mean"
+  },
+  "noise_model": "Gaussian readout sigma 0.05, 'sampled' channel (Boltzmann-sampled occupation), T=100 (kB convention), E_cm_intra fixed 0.3",
+  "acquisition": "two-dial argmax over 20 candidates, batched Jacobians; Phase 0 OFF (sweep_points 0)",
+  "n_steps": 120
+ },
+ "benchmark": {
+  "name": "v2",
+  "gate_box": "[0, 1.5/0.06] per gate",
+  "prior_scale_primary": 2.0,
+  "prior_scale_secondary": 1.0,
+  "truths": "drawn from the feasibility-truncated prior (QArrayEnv-buildable, C_cross>0)",
+  "success": "ground state at the recommended voltage == (1,1,1,1), reachable truths only",
+  "margin": "d_centre / Chebyshev radius of the target polytope",
+  "reading_counts": [
+   5,
+   20,
+   40,
+   80,
+   120
+  ]
+ },
+ "seeds": {
+  "spent": "1000-1039",
+  "dev": "100-159",
+  "fresh_primary": "2000-2199",
+  "fresh_ablation_subset": "2000-2059",
+  "fresh_partB_subset": "2000-2059 (reference-posterior prefixes cost ~9 min per seed)"
+ },
+ "primary_run": {
+  "arms": [
+   "active",
+   "active_random",
+   "sobol4d"
+  ],
+  "seeds": "2000-2199",
+  "N": 40,
+  "checkpoints": "7"
+ },
+ "ablation_preregistered": {
+  "rows": [
+   "full7",
+   "full24",
+   "smcfloor7",
+   "smcfloor24",
+   "smcens7",
+   "smcens24"
+  ],
+  "mode": "replay of the full-7 filter's logged active readings (inference only; acquisition identical)",
+  "seeds": "2000-2059",
+  "equivalence_margins": {
+   "paired_nRMSE_difference_CI95_within": 0.01,
+   "paired_log2_trimmed_m2_difference_CI95_within": 0.5,
+   "n": [
+    40,
+    80,
+    120
+   ]
+  },
+  "diagnostics": [
+   "weight ESS and distinct particles before every move",
+   "wall-clock and move cost on one idle machine"
+  ],
+  "wording_rule": "equivalence is claimed only if both CIs fall inside the margins; otherwise report 'equal accuracy, weak evidence of ...' as the data say"
+ },
+ "statistics": [
+  "95% cluster bootstrap over seeds",
+  "paired exact McNemar on success",
+  "paired Wilcoxon on log2 margin ratio / log m2",
+  "tails defined m2 > 45",
+  "false alarms counted over all truths",
+  "effects across n are directional unless corrected for multiplicity"
+ ],
+ "roadmap_not_in_freeze": [
+  "adaptive move trigger (ESS drop or NIS alarm)",
+  "telegraph / latching / offset mismatch arms",
+  "larger-N SMC"
+ ],
+ "file_sha1": {
+  "particle_filter.py": "847bc54b20cb472ffc3ca9316a514ff19e1e232a",
+  "kalman.py": "6eab9735f7df6c5a3ed86b86afab1579d4f4594a",
+  "sigma_points.py": "0e7cf7ae9c15d922f72d59d82315a939a409b611",
+  "ref_sampler.py": "f01a68a3a3ac4605ace3c39601955d64f20100bd",
+  "rejuvenation.py": "69d7aef4a69fb408344f551a195577eccd9a4aed",
+  "claim1_rmse.py": "63e1bebff8d531e9bb61add514fa47d45c6fef5d",
+  "candidate_search.py": "b47938b52fde9afaa1d389438c348f287c2f6897",
+  "task_success.py": "cf4bca304078015c0d9a25d90829227ee88b7251",
+  "qarray_env.py": "d6bf8eebb4ed70746c3c5860c5b108864d777ab3",
+  "noise_model.py": "cfc3522573c137413be9d16e13df6093c571cafe",
+  "particle_init.py": "5bafdbfbf21b12ff594578ef813e8e3acb4480a7",
+  "model_options.py": "de0406f643740096d62e3cc94edbab65d6be0359",
+  "local_candidates.py": "70fcf1b89ee2f8d70ed40334c6d68a448b02b4f4",
+  "bald.py": "854512ea91ed459cbb1ab9113753bcc94224c0d0",
+  "fim.py": "b519c0d387ae9bcfc090c3a62cda6f08c96f8228",
+  "batched_fim.py": "0ba64b6968c9e035d744e8ff0542fe48f893423d",
+  "coarse_sweep.py": "c01ddf8879a4d939d660cf2e15e91d47a7936662",
+  "run_rejuv.sh": "37fb54869ef0071e78c435fd077fa4f53266d7dc"
+ },
+ "config_sha1": "30b3e1910232778b8eaa0a107751a28a2a080c1c"
+}

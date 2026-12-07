@@ -1,0 +1,1 @@
+InfeasibleDeviceParamsError('Could not jointly solve for self-capacitances achieving target_E_c=[4.584648702054473, 4.584648702054473, 1.8279950691123847, 1.8279950691123847] (solver success=True, solution=[ 0.06260175 -0.03365885  0.25307163  0.31353271]).')

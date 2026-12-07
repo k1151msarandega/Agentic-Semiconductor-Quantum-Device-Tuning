@@ -1,10 +1,249 @@
 # Ground-Zero POMDP+SLAM Charge Tuning — Coding Primer
 
 **Purpose of this document:** this is a standalone project spinning out of a larger pipeline
-(`Agentic-Semiconductor-Quantum-Device-Tuning`, path below) but deliberately kept separate.
-Everything below was settled across an extended design conversation *before* any code was
-written. This primer exists so a fresh chat focused on implementation doesn't need to
-re-derive any of it. Treat every decision below as settled unless flagged "OPEN."
+(`Agentic-Semiconductor-Quantum-Device-Tuning`, path in Section 11) but deliberately kept separate.
+Sections 1–5, 7, 9–11 record design decisions settled before and during implementation; **Section 0
+is the current state of the experimental programme (updated 2026-11-08) and wins over any older
+section that disagrees with it.** Treat every decision below as settled unless flagged "OPEN."
+
+---
+
+## 0. Where the project stands (updated 2026-11-08) — read this first
+
+**How to read this document.** Sections 1–13 below were written during the design phase; the
+design decisions in Sections 2–5, 7, 9–11 still hold, but the *experimental programme* moved on
+a long way. Where an older section is superseded, it carries a banner saying so. When this
+section and an older one disagree, this section wins. The numbers quoted here come from files in
+`results/tables` (written by `bash reproduce.sh tables`); when a number matters for the paper,
+re-read the table, not this summary.
+
+### 0.1 The benchmark ("v2") and the method under test
+
+- **Task.** Two capacitively coupled double quantum dots (4 dots, 4 gates), true joint cold
+  start: the filter knows the prior over 5 device parameters `(E_c1, E_c2, α1, α2, C_cross)` and
+  nothing else. **Truths are drawn from the filter's own prior** (`--truth prior`, recorded as
+  `truth_mode: "prior"` in every result file; v1 used one fixed device, `E_c=2.1, 2.1, α=0.06, 0.06,
+  C_cross=0.05`). `particle_init.sample_prior_truth` draws from the same distribution as the particle
+  means: `E_c ~ N(2.0, 0.3·s)`, `α ~ N(0.06, 0.015·s)`, and `C_cross` from three strata with means
+  0 / 0.05 / 0.12, SDs 0.01 / 0.02 / 0.03 times `s`, weights 0.34 / 0.33 / 0.33, where `s` is
+  `prior_scale` (**2.0 in every reported run**, i.e. the 2× benchmark: `E_c` SD 0.6). Devices QArray
+  cannot construct are rejected (truncation), and the draw is seeded with `10000 + seed`. **The nRMSE
+  scale is the empirical SD of this truncated prior** (`prior_stats`, 3000 draws, seed 123, cached as
+  `prior_stats_x2.npz`), not the nominal SD. Example: `E_c1=0.66` is −2.2 SD at `s=2`; it would be
+  −4.5 SD at `s=1`, so values like that occur only in the 2× benchmark.
+- **Fixed, and known to the filter in the primary benchmark:** `T=100` (Section 4e units),
+  readout `σ=0.05`, intra-DQD mutual charging energy `E_cm=0.3`. Mismatching any of these is an
+  experiment (0.4), not the baseline.
+- **Method.** Rao-Blackwellized particle filter, `N=40` particles, each with its own EKF over the
+  5 parameters; **unscented statistical linearisation ("UT-B")** of the observation model for
+  the Kalman update and the noise inflation; matched shrink-geometry initial belief (`--init matched`, recorded as `init: "matched"`, `init_lambda: 0.5`: particle means drawn from the prior shrunk by √(1−λ), per-particle covariance `λ·` prior variance; the code default `INIT="legacy"` is NOT what the reported runs use);
+  adaptive ESS tempering; Bernoulli readout noise model; the **sampled readout channel** is what
+  the generator actually uses. Measurements chosen by the two-dial acquisition (Section 5).
+  **Rejuvenation:** at 7 checkpoints `n ∈ {10,20,40,60,80,100,120}` each does 24 exact-likelihood
+  Metropolis–Hastings sweeps (cloud-scale and inflated-global random walks; per-particle covariance
+  rebuilt as `0.25 ×` the cloud's sample covariance — a different constant from the initial `λ=0.5`). Budget `n=120` measurements.
+- **Outcome measures, in the order to lead with:** (1) **`m2`**, the Mahalanobis² of the truth
+  under the filter's full reported covariance (within + between); a calibrated 5-parameter belief
+  has `E[m2]≈5`, `m2 ≫ 5` with a shrinking covariance is the "confidently wrong" failure mode.
+  (2) **nRMSE** in prior-SD units. (3) **90% coverage** of each parameter (PIT of the truth under
+  the particle mixture). (4) Task outcome: a **plug-in decision** at the posterior, graded on the
+  true device; **success** over *reachable* truths only (167 of 200 primary truths are
+  reachable), and **margin** = distance of the chosen point from the target centre divided by
+  the target's Chebyshev radius. **Sign convention: a larger margin is WORSE, so a positive log2
+  ratio of margins means the numerator row is worse.**
+- **Wording rules adopted:** say "indistinguishable on task success" (not "equivalent"); call
+  effects from several comparisons "directional"; lead with continuous `m2`/nRMSE, not tail
+  counts; never write "3× faster" (the frontier result is about equal-compute accuracy, below);
+  avoid the phrase "honest limits" (state each limit plainly, with its evidence).
+
+### 0.2 Claim 1 — status
+
+- **Primary result (fresh seeds 2000–2199, 200 seeds).** At `n=120`: trimmed `m2` 5.5, median
+  4.7, nRMSE 0.057, tails (`m2>45`) 0/200, 90% coverage 0.94 / 0.91 / 0.92 / 0.94 / 0.86 for
+  `E_c1, E_c2, α1, α2, C_cross`. Calibration is already near-nominal at `n=20` (trimmed 5.1) and
+  stays there; nRMSE falls 0.716 (n=5) → 0.272 → 0.140 → 0.076 → 0.057 (n=120).
+- **Against blind controls** (same readings budget, same filter): at `n=120` the control's margin
+  is larger than the active arm's by median log2 +2.35 [+1.91,+2.69] (×5.1) for random-from-the-
+  same-proposals and +1.83 [+1.39,+2.58] (×3.6) for scrambled Sobol over 4D. Plug-in success is
+  1.00 in every arm — **indistinguishable on task success**; the acquisition's value shows in
+  margin and in calibration speed, not in success.
+- **The superseded evidence.** The Section 6b "active-vs-raster belief-covariance gap ≈10" came
+  from the *filter's own reported covariance*; the programme was re-instrumented
+  (`claim1_rmse.py`) to grade against ground truth. Cite the `m2`/nRMSE/margin numbers above,
+  not the covariance-gap numbers.
+
+### 0.3 Claim 2 — run (seeds 3000–3059, pre-registered `claim2_spec.json`)
+
+Decoupled baseline = two independent single-DQD filters. Coupling sweep `C_cross ∈ {0, 0.05, 0.12}`.
+- **P1 (equal at zero coupling):** success equal; margin at `n=120` median log2(dec/joint) −0.23
+  with CI [−0.86,+0.02] — a **pre-registered partial miss**, report it as such.
+- **P2 (joint advantage grows with coupling):** at `n=120` joint vs decoupled success 1.00 vs
+  0.94 (0.05) and 1.00 vs 0.88 (0.12, p=0.031); median log2(dec/joint) margin −0.23 / +3.23 /
+  +3.86; decoupled `E_c`-family coverage 0.92 / 0.31 / 0.09. Spearman dose-response +0.52
+  (fixed-background decoupled arm +0.49; crashes-counted-as-failures worst case +0.49).
+- **Crash handling (symmetric, spec-amended 2026-11-05):** decoupled crashes were repaired and
+  retried like the joint arm's; a worst-case row counts any remaining crash as a failure.
+- **Cost:** joint ≈63 s/seed vs decoupled ≈100 s/seed (two workers sharing the machine); do not
+  turn this into a speed claim — the decoupled arm runs two filters.
+
+### 0.4 Robustness programme (all 60 seeds 2000–2059, `n=120`, matched row = primary)
+
+Pre-registered "breaks" (`mismatch_spec.json`): **B1** trimmed (10%) mean `m2` > 10; **B2** any
+parameter's 90% coverage < 0.75; **B3** plug-in success drop > 0.05 vs matched. B1/B2 detect only
+*overconfidence*, so "holds" under a conservative belief (e.g. T×2, `m2` 2.5 < median 4.35 of
+`χ²(5)`) is a statement about overconfidence, not about accuracy.
+- **Matched:** trimmed `m2` 4.9, coverage 0.87–0.95, success 1.00, median margin 0.014.
+- **E_cm mismatch (filter assumes `E_cm`×0.5…×1.5 of truth): all break calibration**
+  (trimmed `m2` 55–2464; `E_c` coverage 0.03–0.08; α coverage ≈0.8–0.97), success unchanged,
+  margin degraded 2–6× (log2 +1.05…+1.33 in ×0.5/×1.5).
+- **T×0.5:** borderline (trimmed `m2` 12.6 [10.2,15.6]; minimum coverage 0.73 [0.60,0.75]).
+  **T×2:** holds (conservative). **σ rows:** hold. Predictions P-a, P-d held, P-b, P-c failed.
+- **Mechanism — an `E_cm` scale degeneracy.** By homogeneity (`F` is linear in the energies, the
+  `T=0` diagram is invariant), a filter assuming `E_cm·m` recovers `E_c/m`, `C_cross·m`, and `α`
+  unchanged. Pre-specified regression of `Ê/E_true` on `1/(1+δ)` (`identifiability_table.py`):
+  `E_c` slope 0.937 [0.903,0.965], intercept −0.008; `C_cross` slope 0.925 [0.816,0.992]; `α`
+  slope 0.004; negative controls (T, σ rows) pass. `E_c` slope slightly below 1 is consistent with
+  prior shrinkage. **State this in the paper as an identifiability limitation with an empirical test
+  of a derived prediction**, not as a bug.
+- **`E_cm` remedy** (`ecm_remedy_spec.json`; truths `E_cm` 0.21 / 0.30 / 0.39): per-particle
+  discrete `E_cm` on the grid 0.15…0.45 (step 0.05), grouped unscented moments, a ridge move
+  `(E_cm·r, E_c/r, C_cross·r)` with Jacobian `1/r`, pooled within-group covariance. Remedy trimmed
+  `m2` 4.3 / 4.6 / 5.3, minimum coverage 0.88 / 0.92 / 0.83; nominal 840 / 4.9 / 367. `E_c`
+  posterior SD ×2^(3.01/2.65/2.08) wider (the price of not knowing `E_cm`); success
+  unchanged; posterior `E_cm` 0.218 / 0.309 / 0.385. Caveat to state: the `E_c` *prior* is correct
+  by construction in the simulator, and the remedy slows each run by about 4×.
+
+### 0.5 Frontier (cost vs. quality) — what the figure supports
+
+Paired replay of the logged readings at `k ∈ {3,5,7,12,24}` rejuvenation checkpoints
+(`k=7` = the frozen non-uniform schedule) for three kernels: **full** (the filter's Kalman layer
+plus MH), **SMC-floor**, **SMC-ensemble**; paired differences with seed-bootstrap CIs
+(`frontier_paired.txt`), idle-machine timing, inference only, 6 seeds. Findings: the full filter
+is flat in `k`; the SMC-floor kernel needs `k≥12` to approach it (`k=3`: `d log2 m2 = +11.2`);
+no crossing of the curves; the SMC-ensemble kernel is worse on accuracy at low `k`. At equal
+wall-clock (≈27–29 s) the full filter sits at `m2≈4–5`, nRMSE≈0.04 vs the floor kernel at ≈13 /
+0.09 and the ensemble kernel at ≈3.2 / 0.07; the curves meet near 47 s. **Sentence the figure
+supports: at equal compute the Kalman layer wins on accuracy.** Do not claim an exact budget
+threshold, and say which kernel each curve is. Note the layer is *not* better on median nRMSE at
+high sweep counts.
+
+### 0.6 Gate-voltage offsets (exploratory; `offsets_aug_spec.json`, `offsets_aug_fresh_spec.json`)
+
+The generator observes at `v+o` (`o` = magnitude × random ±1 per gate, `rng(555000+seed)`), the
+filter assumes `o=0`, and success is judged at `v*+o` on the true device.
+- **Descriptive arm (20 seeds, 2000–2019):** median `m2` 745 / 3322 / 23011 at magnitude
+  0.5 / 1 / 2; `E_c1` coverage 0.35 / 0.10 / 0.05; success 1.00 / 0.94 / 0.94. Plug-in success
+  hides the damage; the belief is badly overconfident.
+- **Attempt 1 (offset *labels* updated only by resampling/MH) failed** on dev seeds 100–101
+  (`m2` 749 / 27 773 at N=40, 397 / 253 at N=120); labels started at the true offsets restored
+  nominal behaviour (`m2` 5.4 / 15.8), so the shifted likelihood/Jacobian/acquisition paths were
+  correct and the failure was *inference of the labels*.
+- **Diagnostics before the second attempt.** 9-D Fisher spectrum (coordinates
+  `(log θ, b=α·o)`): offsets are identifiable, weakest for the first DQD's gates
+  (`offsets_fisher.py`). Exact 9-D tempered-SMC reference posterior on the dev readings
+  (`offsets_ref.py`): covers the truth for all five parameters (and all four offsets on seed 101);
+  not multimodal. So the failed belief was wrong and overconfident, not irreducibly ambiguous.
+- **Attempt 2 — offsets in the Gaussian state** (`offsets_aug.py`): per-particle 9-D `(θ, b)`,
+  `b=α·o`, potential `C_gd v + b`; 9-D unscented moments generated from the frozen function's
+  own source; exact-likelihood MH over `(θ,b)`; prior `o~N(0,2²)`; the frozen code sees the 5-D θ
+  marginal. Stopping rule fixed *before* the code was written; dev seeds 100–109: trimmed `m2`
+  8.3 (< 10) and offset coverage 0.90–1.00 (≥ 0.75) → **pass**; nominal on the same seeds
+  trimmed `m2` 3401, paired log2 margin ratio −2.75 [−4.37,−1.78].
+- **Fresh-seed test (seeds 2100–2139; pre-registered, hashed): a partial result.**
+
+  | offset magnitude | trimmed `m2` aug / nominal | lowest offset coverage | lowest θ coverage | success aug / nom | paired log2 margin (aug/nom) |
+  |---|---|---|---|---|---|
+  | 1 | 9.1 / 6018 | 0.70 | 0.78 | 1.00 / 0.94 | −3.38 [−4.32,−2.30] |
+  | 2 | 49.1 / 25087 | 0.53 | 0.60 | 0.97 / 0.97 | −3.20 [−3.84,−2.31] |
+  | 0 | 9.1 / 5.1 | 0.80 | 0.72 | 1.00 / 1.00 | +1.36 [+0.54,+2.51] |
+
+  Sign convention: **a negative log2 margin ratio means a smaller margin, which is better.** Dev-seed
+  result for comparison (seeds 100–109, magnitude 1): trimmed `m2` 8.3, offset coverage ≥ 0.90 — against
+  9.1 and 0.70 on fresh seeds, which is why the protocol was frozen before the fresh run. Only 32
+  truths are reachable (of 40) and there are two margin tests, so the margin result is directional.
+
+  Predictions: O1 (augmented passes at magnitude 1 and 2) **failed** (magnitude 1 narrowly: one
+  offset's coverage 0.70 = 28 of 40 against the 0.75 bar — the binomial interval, roughly 0.55 to 0.82,
+  includes 0.75, but the verdict under the rule as written is "failed"; magnitude 2 clearly); O2 (success not lower by > 0.05) held;
+  O3 (margin improves, CI excludes 0; directional) held; O4 (calibration holds at zero offsets)
+  failed narrowly (`C_cross` coverage 0.72). Runtime 113 s vs 84 s per seed. **Practical rule: when
+  the offsets are known to be zero, use the nominal filter.** **Frame as a partial
+  remedy:** calibration improves by orders of magnitude and margins by ≈9×, but the filter is
+  still mildly overconfident at magnitude 1 and clearly so at 2; at zero offsets it pays a cost
+  (margin ×2.6, `m2` 9.1 vs 5.1). Implementation note to disclose: the offset block's initial split uses `λ=0.25`, while the θ block
+  uses the matched `λ=0.5` (both give the same marginal prior variance for `b`). Known limitations: the acquisition information is computed on the
+  θ marginal (offset uncertainty does not drive measurement choice); the prior `N(0,2²)` is wider
+  than the simulated ±m. Next steps (not done; would need a new spec and fresh seeds): acquisition
+  on the full 9-D information; a prior matched to the offset magnitude; a protocol mode (a short
+  per-gate 1-D scan to locate first transitions) reported separately because it costs measurements.
+
+### 0.7 Seeds, hashes, reproduction
+
+- **Seed ledger:** 1000–1039 spent (early development); 100–159 dev (offsets diagnostics and the
+  dev stopping-rule test used 100–109); 2000–2199 fresh primary (2000–2059 reused for the
+  robustness programme and the E_cm remedy; 2000–2019 for the descriptive offsets arm);
+  2100–2139 the fresh offsets test; 3000–3059 Claim 2. **No retuning after seeing results.**
+- **Pre-registration pattern:** write the spec (predictions, criteria, seeds) and SHA-1 the code
+  files into a `*_spec.json` *before* running; `--verify` re-checks. Frozen-method files stay
+  frozen: new behaviour is added by wrapping (read the source, inject a patch before
+  `if __name__ == "__main__":`, exec), so old hashes stay valid. The only two frozen files that
+  legitimately changed are `claim1_rmse.py` and `rejuvenation.py` (the readout-σ amendment of
+  2026-11-05); `freeze.py --verify` flags exactly those.
+- **Statistics:** cluster bootstrap over seeds; paired differences; multi-comparison effects
+  called "directional."
+- **Determinism:** same-machine reruns are bit-identical (even with different worker splits);
+  across different hardware only numerically close (a hardware change in the sandbox moved a
+  stored seed by 1e-14, then chaotically) — compare rows run together on one machine.
+- **Reproduction:** `reproduce.sh` (repo root; modes `check`, `smoke`, `full`, `tables`; about 40
+  hours of 2-core compute in the sandbox (the timing stage 11 must run last on an idle machine); stages resumable, per-seed files skipped if present),
+  `smoke_check.py` + `smoke_reference.json`, `requirements.txt` (Python 3.12.3, jax/jaxlib
+  0.11.2, numpy 2.2.4, scipy 1.18.1, qarray 1.6.0, qarray_rust_core 1.3.1, jaxopt 0.8.5,
+  scikit-learn 1.9.1, pandas 3.0.6, matplotlib 3.11.2). The final reproduction is run by the
+  author on QBraid.
+- **Release layout (checked 2026-11-10 in a clean clone with the repo's sub-package layout).** The
+  code imports its modules flat (`from kalman import …`) but the repo keeps them in `belief\`,
+  `acquisition\`, `simulator\`, `init\`, so `reproduce.sh` exports a `PYTHONPATH` that lists those folders
+  (never `utils\`: its `logging.py` would shadow the standard library). The pre-registration scripts
+  hash and read files beside themselves, so `reproduce.sh check` stages symlinks to every `.py/.json`
+  in a flat `_flat/` directory and verifies there. The frozen code hard-codes
+  `/home/claude/results/prior_stats*`; a generated `sitecustomize` shim redirects that prefix to the
+  results root, so no hashed file is edited. `run_metadata` hashes only the `.py` files in the
+  experiment folder, so a stored `code_sha1` does not cover the filter code in the repo layout; trust
+  `reproduce.sh check` and the spec hashes, not `code_sha1`. `reproduce.sh check` and `smoke` pass in
+  that layout (smoke compares against `smoke_reference.json`).
+- **Operational lesson:** background processes only advance while a turn is active; poll inside
+  the turn, and make drivers resumable (container recycles kill processes).
+
+### 0.8 Claim 3 as a new claim (measured 2026-11-12; `claim3_timing_spec.json`, `claim3_timing_table.txt`)
+
+Frozen primary configuration, active arm, 120 measurements, one process at a time on an idle
+2-core machine, single-threaded XLA, warm-up seed 2010 dropped, 10 timed seeds (2011–2020) at
+`N=40` and `N=80`. Pre-registered predictions, all held:
+- **T1 (step cost between checkpoints is flat in t):** log-log slope −0.049 [−0.069, −0.037] at
+  `N=40` and −0.056 [−0.072, −0.041] at `N=80`; about 0.30 s/step at `N=40` (acquisition ≈0.17,
+  update ≈0.12) and 0.58 s/step at `N=80`.
+- **T2 (rejuvenation cost grows with t):** at `N=40` the checkpoint costs are 0.31, 0.42, 0.68, 1.14,
+  1.64, 1.98, 2.36 s at `t=10…120` (ratio 7.6 between t=120 and t=10, sublinear because of a fixed
+  overhead; `N=80`: 7.7).
+- **T3 (cost scales with N):** per-run cost ratio `N=80 / N=40` is 1.99 [1.94, 2.03] (paired).
+- **Amortised cost:** 45.6 s per run at `N=40` (IQR 44.7–46.5) and 90.7 s at `N=80`; rejuvenation is
+  about 19–20% of the run. (The ≈80 s/seed quoted elsewhere was with two workers sharing the
+  machine; the idle figure is 45.6 s.)
+
+**How to state the claim.** Per-measurement cost between checkpoints does not grow with the number
+of readings; the move cost at a checkpoint does (the exact likelihood is re-evaluated over all `t`
+readings), growing about 7.6× from `t=10` to `t=120` and about one fifth of the run in total. Do not
+compare against GP cost (no GP was measured here; a GP at `t≈120` is milliseconds); the defensible
+point is about physics and sample efficiency. Absolute seconds are hardware-specific; the shapes and
+the ratios are the claim.
+
+### 0.9 Plan
+
+Stop adding experiments; write (Nov 5–14), repo cleanup / pinned environment / release
+(Nov 14–15). Still unbuilt, deliberately roadmap: telegraph-noise and charge-latching mismatch
+arms; an adaptive relocation trigger (Section 5b); full-9-D offset acquisition. Outstanding
+non-experiment items: arXiv endorsement and the Basis application; confirm the Schuff et al.
+venue before citing it; a final cross-check of the related-work list against QADAPT's citations.
 
 ---
 
@@ -51,27 +290,34 @@ corrects *pose*-drift under an assumed-static map; hysteresis is a *non-stationa
 a structurally different thing) and a careful technical reader (Havoutis specifically) will catch
 the mismatch.
 
-**Evidence status for the core mechanism — resolved, see Section 6b for the full account.** A
-6-seed active-vs-raster belief-covariance comparison, independently re-run against this
-project's own current code after an earlier version of the result was found to be
-substantially inflated by the since-fixed discrete-state collapse bug (Section 4d), confirms a
-real, more modest effect: active exploration reduces belief uncertainty faster than a raster
-baseline, consistently across all 6 seeds (mean gap ≈10 in normalized log-covariance units,
-versus the original, inflated claim's mean gap of ≈25). This is genuine, independently verified
-evidence for the "active beats blind exploration" half of Claim 1 — cite the corrected numbers,
-not the original ones.
+**Evidence status for the core mechanism — superseded; see Section 0.2.** The original
+6-seed active-vs-raster comparison of the filter's *own reported covariance* (Section 6b: mean gap
+≈10 after the 4d correction, from ≈25 before) was real but graded the filter against itself. The
+programme was re-instrumented to grade against ground truth: on 200 fresh seeds the active arm is
+calibrated (`m2` trimmed 5.5, nRMSE 0.057, 90% coverage 0.86–0.94 at `n=120`) and reaches smaller
+plug-in margins than the blind controls (×3.6–×5.1), with task success indistinguishable (1.00 in
+every arm). Cite those numbers, not the covariance-gap figures.
 
 **Claim 2 (supporting):** joint modeling of the cross-DQD coupling term outperforms a
 naive-decoupled baseline (run the single-DQD ground-zero method twice, ignoring the coupling
 term) — quantifies that coupling-awareness was worth the added complexity, with a coupling-
 strength sweep including a **zero-coupling control** (joint method should gracefully reduce to
 matching naive-decoupled performance there).
+**Status (2026-11-08): run, see Section 0.3.** Joint beats decoupled with a dose-response in
+coupling strength (success 1.00 vs 0.88 at `C_cross=0.12`, n=120); equal at zero coupling on success,
+with a pre-registered partial miss on margin at zero coupling.
 
 **Claim 3 (supporting):** the two-dial (BALD + FIM) acquisition design avoids the `O(N³)` GP
 wall documented empirically in QADAPT (De Nicolo, Marchand, Carlsson, Vaidhyanathan, Ares,
 arXiv:2607.09422, Oxford/Ares group) at exactly 4 dots — a citable, quantitative point against
 a specific, verified, very recent paper from the same lab whose simulator (QArray) this project
 also uses.
+**Status (2026-11-10): the original wording no longer holds for the frozen configuration — treat Claim 3
+as a new, narrower claim (Section 0.8).** The "flat per-step cost" measurement in Section 9 predates
+v2: every rejuvenation checkpoint now re-evaluates the exact likelihood over all readings so far, so
+cost between checkpoints is flat but cost *at* a checkpoint grows with the number of readings `t`. The
+old white-paper timing also mislabelled units (about 2 s reported as 2 ms). The v2 frontier
+(Section 0.5) is a separate, equal-compute accuracy statement, not a GP comparison.
 
 **Explicitly demoted from headline status:** the phase-switch trigger (Section 5) is a solid
 methods detail, not a claim — it answers a question posed by *this* architecture, not literally
@@ -195,6 +441,11 @@ don't conflate them when reading related work.
 
 ---
 
+> **Status banner (2026-11-08).** The 5-parameter tracked vector stands. In the primary benchmark `E_cm`
+> is fixed at 0.3 and *assumed known*; mismatching it breaks calibration through an `E_cm` scale
+> degeneracy that is derived, tested and partly remedied (Section 0.4). Gate offsets are a separate
+> unmodelled nuisance with a partial remedy (Section 0.6).
+
 ## 4. Belief architecture: Rao-Blackwellized particle filter (FastSLAM-style)
 
 - **Discrete part:** particle filter over joint occupation state `(n1, n2, n3, n4)` — genuinely
@@ -235,6 +486,11 @@ being conflated with tunnel coupling). Tracked vector is now **5-dimensional**:
 `(E_c1, E_c2, α1, α2, cross_capacitance)`. If `t_c` estimation becomes necessary later, either
 add it back as QDarts-only (frozen/unobserved under QArray particles) or revisit once QArray+
 (Section 3) is public and usable.
+
+> **Superseded numbers (2026-11-08).** The locked `α≈0.05–0.075, E_c≈2.0–2.2` values below were for the
+> early single-device experiments. Benchmark v2 draws truths from the prior with the feasibility
+> guardrail below enforced (truths such as `E_c≈0.66, 2.84`, `α≈0.03, 0.06` occur). The recipe and the
+> guardrail itself are unchanged.
 
 ### 4b. Capacitance-matrix construction: `(E_matrix, α_matrix) → (Cdd, Cgd)`
 
@@ -559,6 +815,15 @@ job: dynamic-range management between two commensurate-but-differently-bounded q
 
 ---
 
+> **Status banner (2026-11-08).** Sections 6, 6a, 6b and 8 describe the phase-switch / goal-directed /
+> convergence machinery built before the benchmark was re-instrumented. **Benchmark v2 does not use it:**
+> it runs a fixed measurement budget (`n=120`), rejuvenates at fixed checkpoints, and grades by `m2`,
+> nRMSE, coverage and a plug-in decision (Section 0.1); `claim1_rmse.py` contains no phase-switch or
+> convergence-monitor code. Keep these sections as methods background and as the record of the bugs
+> found (stale Jacobian call sites, shared blue/red threshold, tempering pinned at β≈0, no protection
+> of converged particles from pruning). The "blue-protected resample" and 5-seed Phase-2 items are
+> closed as *not pursued*, not as solved.
+
 ## 6. Phase-switch trigger (methods detail, not a headline claim)
 
 **Working hypothesis from expert input (Natalia Ares):** raw-signal/GP phase → feature-based
@@ -610,7 +875,7 @@ informative measurements offline, read off the achieved `logdet(Σ)`, use that a
 `(sigma, particle_count, prior_width)`, not a universal constant — recompute per experiment
 configuration.
 
-### 6b. Goal-directed policy — structural gap real; active-vs-raster claim now independently verified (with corrected numbers); goal-directed-criterion claim still unverified
+### 6b. Goal-directed policy — built, tested, Phase 2 confirmed reachable; active-vs-raster claim independently verified (corrected numbers); real bugs found and fixed along the way
 
 **What actually checks out by inspection, independent of any run:** Section 5's acquisition
 function, `IG_total(v) = w_d·IG_BALD(v) + w_c·IG_FIM(v)`, is purely information-maximizing —
@@ -653,23 +918,104 @@ log-covariance units, verified against the current pipeline" — not the origina
 Scripts and raw JSON for both stages are checked in alongside `stability_sweep.py`, same
 verification standard.
 
-**Claim B — "an attempt to build a goal-directed convergence criterion broke" — still
-unverified.** This session's re-run checked only the belief-covariance comparison (Claim A).
-No script, implementation attempt, or trace for the goal-directed-criterion claim has been
-supplied or checked. It remains reported-by-another-session, not independently verified, and
-should not be cited as settled. If the actual attempted implementation is supplied, it can be
-checked the same way Claim A was.
+**Claim B — "an attempt to build a goal-directed convergence criterion broke" — superseded,
+not resolved.** No script or trace for that specific external claim was ever supplied or
+checked. It's now moot rather than answered: this round built and directly tested an actual
+goal-directed policy implementation against this project's own code, which is strictly better
+evidence than checking someone else's unsupplied attempt would have been. Treat Claim B as
+withdrawn, not vindicated or debunked.
 
-**Process note worth keeping:** this is a case where "verify, don't debate" produced a more
-interesting and more useful answer than either "the claim was right" or "the claim was wrong"
-would have been — the original number was found to be part real effect, part artifact, and the
-corrected, defensible number is now stronger evidence than an unchecked claim could ever be,
-specifically because it survived an adversarial re-test.
+**The fix proposal (hard-switch to MAP-navigation once Section 6's phase-switch triggers) is
+now built, not a sketch.** `control/phase_switch.py` gained `elect_champion()` (the highest-weight
+particle — the actual MAP-estimate proxy, deliberately **not** a weighted mean, which is the
+MMSE estimate, a different quantity: adaptive tempering (4d) deliberately keeps multiple live
+discrete hypotheses alive, so an arithmetic mean of disagreeing particles' `mu` can land in a
+physically meaningless region between two real hypotheses) and champion-identity tracking on
+`PhaseSwitchController` (elected on Phase 1→2 entry, held fixed between steps to avoid
+target-jitter between near-tied top-weight particles, force-re-elected only when a `resample()`
+has invalidated the held object — `resample()` replaces `pf.particles` wholesale, so a bare
+object reference is guaranteed stale afterward, not just risk-of-stale). A new module,
+`control/goal_directed_policy.py`, implements the actual navigation: `argmax_v
+target_occupation_probability(champion.kalman, v, target)` over a local candidate batch around
+the current voltage — reusing Section 6a's existing per-dot `p_flip` machinery rather than
+inventing new acquisition math, exactly as this section originally proposed. `experiment/
+run_active_slam.py` wires `PhaseSwitchController` into the measurement loop and hard-switches
+acquisition at the Phase 1→2 boundary.
 
-**The fix proposal itself (hard-switch to MAP-navigation once Section 6's phase-switch
-triggers) remains a reasonable, low-risk design sketch** — it doesn't depend on Claim B being
-true, only on the structural gap (which does check out) being real. It should be treated as an
-unbuilt proposal, not as validated by a test that still can't be traced to real code.
+**Two real, load-bearing bugs were found and fixed while getting this working — both via
+actually running the code, not by review:**
+
+1. **Stale finite-difference Jacobian in two call sites Section 4c's JAX rewrite missed.**
+   `control/convergence.py`'s `target_occupation_probability` (which both the goal-directed
+   policy's scoring *and* `belief_stable` depend on) and `simulator/noise_model.py`'s
+   `calibrate_threshold_low` were still importing `qarray_env.observation_jacobian` — the
+   finite-difference Jacobian found unreliable near sharp transitions — instead of `qarray_jax.
+   jax_observation_jacobian`. Both also defaulted to `T=0.05`, the pre-4e cold-regime bug,
+   silently inherited by any caller that didn't override it explicitly. Fixed: both now import
+   the JAX Jacobian; `T` is passed explicitly at every call site in the active-policy loop
+   rather than relying on any default.
+2. **`PhaseSwitchController` applied one shared `threshold_low`/`threshold_high` pair to both
+   the blue (within-particle) and red (between-particle) lines.** Confirmed a real bug, not a
+   design choice, by a real Phase-2 run: blue's mass fraction climbed 0.18→0.83 over 60 steps
+   while red sat flat around -4.1, against a shared `threshold_low` of -57.36 — about 53 nats
+   away, not trending toward it. Root cause: the only threshold-producing function that existed
+   (`calibrate_threshold_low`) constructs a single `ParticleKalmanFilter`, so between-particle
+   covariance is mathematically undefined there, not just uncalibrated — it was structurally
+   incapable of yielding a red-scaled number. Fixed on two sides: `PhaseSwitchController` now
+   takes separate `blue_threshold_low/high` and `red_threshold_low/high` pairs, and
+   `noise_model.py` gained `calibrate_red_threshold()`, which actually instantiates a population
+   via `init_particle_filter` and reads off `pf.between_particle_covariance()` — driven by the
+   real two-dial acquisition (`select_next_measurement`), not a simplified proxy, since red's
+   trajectory through resampling and tempering is exactly the thing being calibrated. After the
+   fix, `red_threshold_low` calibrated in the same neighborhood as real runtime values (≈-5 to
+   -10, not -57) — confirming the fix, not just patching the symptom.
+
+**Phase 2 is now confirmed reachable, and a second real mechanism was found underneath it.**
+Even with both calibrations fixed, red plateaued rather than converged in the first corrected
+run — flat around -7.6 to -8.5 for 60 steps, not trending toward threshold. Diagnosed, not
+guessed: instrumented `RBParticleFilter` with a `last_beta` field exposing the adaptive-
+tempering beta `_find_tempering_beta` actually used each step (previously nothing exposed this
+at all). Result: **β was pinned near 0 on essentially every step (mean 0.009, 93% of steps
+below 0.01) — not occasional throttling, but tempering finding room to clamp down indefinitely,
+every single step.** A live hypothesis — that acquisition success (finding high-disagreement,
+informative points) was itself forcing the throttle — was tested and **disconfirmed**: Phase 0
+(a blind deterministic per-gate sweep with no information-gain reasoning at all) showed the
+*same* near-zero β distribution (mean 0.0125, 97.5% of steps below 0.01) as the IG-driven Phase
+1 loop. Since a dumb sweep throttles exactly as hard as smart acquisition, the cause is the
+prior/noise configuration itself keeping raw likelihood disagreement high, not acquisition
+quality — which matters because it rules out any fix that touches candidate scoring.
+
+**Fix built: a periodic forced resample, decoupled from the ESS/tempering signal entirely.**
+`run_active_slam`'s `forced_resample_period` parameter resamples on a fixed schedule regardless
+of what β or ESS currently say. Deliberately *not* a loosened `ess_resample_frac` — that would
+directly fight the quantity tempering uses to judge "is a resample safe right now," risking
+exactly the early-collapse failure 4d's tempering fix exists to prevent, just on a slower
+schedule. A periodic forced resample is decoupled from the belief-quality signal entirely, so
+its only failure mode is pruning at a locally bad moment — recoverable, not catastrophic.
+**Confirmed working:** in the seed first tested, red fell from a stuck -7.84 to -47.46 within 15
+steps of the first forced resample firing, and Phase 2 triggered for the first time in this
+entire investigation. **Across 5 seeds: 3/5 reached Phase 2 cleanly** (first-step range 11–23).
+
+**The 2/5 failures are informative, not noise, and surfaced a second, separate tension.** In
+both non-reaching seeds, `final red` was well past `red_threshold_low` by the end of the run —
+red was never the blocker for these seeds; blue (`mass_fraction_required=0.9`) was, and had
+never previously been the binding constraint in any run before the resample fix, since red
+always failed first. Root cause, confirmed against the code rather than assumed: `within_
+particle_mass_fraction_below` is **weight**-mass-based by design (Section 6), and each
+particle's own Kalman `update()` never *inflates* Sigma (only rejects outright or leaves it
+unchanged on a non-finite result) — so the metric's instability isn't a particle's belief
+getting worse, it's weight reallocating away from already-converged particles toward
+better-fitting-but-less-informed ones. Systematic resampling selects purely on weight, with
+**no mechanism protecting an already-converged (low-Sigma) particle from being pruned** just
+because its current `mu` scored poorly on one recent reading — weight (fit to the latest
+measurement) and Sigma-tightness (accumulated information) are different axes, and periodic
+resampling, built to fix red, has no awareness of the second axis. In one seed this produced a
+27-consecutive-step collapse to `blue_mass_fraction = 0.000` with no recovery in the run's
+remaining length. **Candidate fix, logged but not built:** exclude any particle whose own
+`normalized_logdet(Sigma)` already clears `blue_threshold_low` from the periodic-resample pool,
+so it survives automatically regardless of weight. Narrow by construction — it only shields
+particles that have already converged, so it shouldn't reopen the early-collapse problem
+tempering exists to prevent.
 
 **Explicitly rejected regardless of the above: importing the parent pipeline's navigation
 stage (`bayesian_opt.py`, `MultiResBO`) to "close the loop."** Two independent reasons: it's
@@ -677,12 +1023,11 @@ exactly the GP/BO mechanism Claim 3 exists to avoid, and it's structurally misma
 regardless — it consumes an already-coarsely-localized starting point, never built to take a
 joint particle-filter-plus-per-particle-Kalman belief as input.
 
-**Sequencing, updated:** the original blocker on this section (Section 4d's discrete-state fix
-needing to land first, since the MAP estimate wasn't trustworthy) is resolved — 4d is now
-verified fixed. This section's own blocker is now purely the unverified empirical claims above,
-not a dependency on other unfinished work. If the active-vs-raster and goal-directed-criterion
-results can be reproduced against real code, this section can move forward; until then, treat
-it as an open design sketch, not a diagnosed-and-agreed fix.
+**Sequencing, updated:** this section is no longer blocked on anything. 4d is verified fixed,
+the goal-directed policy is built and tested (not a sketch), and Phase 2 is confirmed reachable
+(3/5 seeds clean). What remains open is narrower and better-specified than before: the
+blue-protected-resample fix above (not built), and confirming robustness beyond 5 seeds before
+citing this as settled behavior rather than a result in the one configuration tested.
 
 ---
 
@@ -709,6 +1054,9 @@ across every point in the sweep from (a)**, regardless of what true coupling val
 actually testing.
 
 ---
+**Status:** (a) the sweep is run for Claim 2 (Section 0.3) with the stratified coupling prior
+identical across the sweep; zero coupling is included as the control.
+
 
 ## 8. Convergence criterion under coupling
 
@@ -740,13 +1088,51 @@ coupling strength, that's a real boundary of the method worth reporting directly
 
 Environment: `pip install qarray --break-system-packages` (v1.6.0), `implementation='rust'`,
 4-dot/4-gate `DotArray`, `max_charge_carriers=None`.
+> **Cost note (2026-11-08).** Benchmark v2 at `N=40`, `n=120` measurements runs at roughly 80–85 s per
+> seed for the nominal filter and 113 s with the 9-D offsets augmentation (sandbox, 2 cores, idle
+> machine for the timings). The measurements below are from the pre-v2 pipeline.
+> **The "flat vs step number" finding below no longer describes the frozen v2 configuration** (rejuvenation re-evaluates the likelihood over all readings at each checkpoint); see Section 0.8.
+
 
 - **Single-point loop (naive, one call at a time):** ~26 µs/call.
 - **Batched query, floors at batch size ≳50:** ~14.3 µs/point.
 - **Per-particle capacitance-matrix swap cost:** ~270 µs/particle — dominates per-step cost,
   not the candidate query.
-- **Realistic decision-step cost estimate:** 200 particles × 50 candidates ≈ 197 ms/step at
-  that scale.
+
+**SUPERSEDED — the old "197 ms/step at 200×50" figure was an estimate, not a measurement, and
+was off by roughly 50×.** Claim 3's actual requirement — flat per-step cost against
+*accumulated observations* (step number), as opposed to a GP's cubic growth — is now measured
+directly, not estimated, at two scales, isolating just `select_next_measurement` + `pf.update()`
+from phase-switch/convergence bookkeeping:
+
+| `n_particles` | steady-state mean/step | relative std | corr(step, time) |
+|---|---|---|---|
+| 40 | 2023 ms | 3.1% | flat (sign-unstable across reruns, not a real trend) |
+| 200 | 10192 ms | 2.6% | flat (-0.28) |
+
+**Flat confirmed at both scales** — this is the actual complexity property the claim needs, and
+it now has real evidence instead of an estimate. Particle-count scaling is roughly linear (5×
+particles → ~5× cost), as expected for a fixed-size belief.
+
+**But the absolute cost is far higher than the old estimate, and only partly explained so far.**
+A real, confirmed bug was found and fixed along the way: `QArrayEnv.soft_prediction()`
+unconditionally reconstructed the underlying rust model on *every call*, even when called
+repeatedly on the same particle at the same `T` — invisible to the fix below (which solved
+reconstructing the *outer* `QArrayEnv` object per candidate) because this was a cost one layer
+deeper, inside the object. `compute_ig_bald` calls `soft_prediction` once per particle per
+candidate at a fixed `T` across the whole batch, so this was 10,000 redundant full rust-model
+constructions per step at the 200×50 configuration. Fixed: cached and keyed on `T`, kept *valid*
+(not just invalidated) across Kalman updates by calling `update_capacitance_matrices` on the
+cached model too, mirroring how the primary model already stays valid — verified directly that
+cache reuse gives bit-identical predictions and that a post-update call matches a freshly-built
+env with the new parameters exactly, so this isn't just faster, it's still correct. **Measured
+impact: real, but partial** — about a 24–28% reduction (200-particle case: 13.4s → 10.2s/step),
+leaving the absolute cost still ~52× the old 197ms estimate, barely moved from ~68× before the
+fix. **The dominant cost is not yet identified** — most likely the rust solver's `ground_state_
+open(vg)` call itself (the physics optimization, not the matrix setup around it), called
+~10,000 times per step at this configuration, but this is inference from elimination, not
+profiled directly. Worth profiling before treating 200-particle runs as practically tractable at
+this candidate-batch size.
 
 **RESOLVED — the "fresh QArrayEnv per particle per candidate" question, confirmed real and
 fixed.** Early `bald.py`/`fim.py` implementations did reconstruct fresh per call inside the
@@ -756,7 +1142,8 @@ acquisition loop — confirmed via direct code read. Fixed: `candidate_search.py
 through to the subsequent belief update so it isn't solved a third time either.
 
 **Not yet checked:** whether `implementation='jax'` does better on the swap-heavy access
-pattern at higher particle counts than currently tested (10–40).
+pattern at higher particle counts than currently tested; whether `ground_state_open` itself is
+reducible (see above).
 
 ---
 
@@ -783,10 +1170,10 @@ Natalia Ares's presentation of these results in person.
 
 ## 11. Reference repo — what to reuse as pattern vs. what NOT to import
 
-**Parent pipeline** (reference only, per Section 2): `C:\Users\ual-laptop\Documents\Agentic-Semiconductor-Quantum-Device-Tuning`
+**Parent pipeline** (reference only, per Section 2): `C:\Users\ual-laptop\OneDrive\Documents\Agentic-Semiconductor-Quantum-Device-Tuning`
 
 **This project's actual code:**
-`C:\Users\ual-laptop\Documents\Agentic-Semiconductor-Quantum-Device-Tuning\qdot-slam-pomdp\src\gz_tuning\`
+`C:\Users\ual-laptop\OneDrive\Documents\Agentic-Semiconductor-Quantum-Device-Tuning\qdot-slam-pomdp\src\gz_tuning\` (experiment drivers, specs and tables live in `experiment\`; `reproduce.sh` and `requirements.txt` at the repo root)
 — `qarray_env.py`, `qarray_jax.py`, `kalman.py`, `particle_filter.py`, `local_candidates.py`,
 `noise_model.py`, `particle_init.py`, `convergence.py`, `acquisition/` (`bald.py`, `fim.py`,
 `two_dial.py`, `candidate_search.py`), `coarse_sweep.py`, `run_active_slam.py`,
@@ -803,69 +1190,48 @@ Natalia Ares's presentation of these results in person.
 
 ---
 
-## 12. Still open — carry into the coding chat, not yet resolved here
+## 12. Open items and roadmap (rewritten 2026-11-08; the earlier list was mostly closed or superseded)
 
-**Highest priority:**
-- **Re-run Section 4c/5's landscape and trajectory visualizations** at corrected `T≈100` and
-  full `vg_range` (Section 4e) — the earlier `IG_FIM`-near-zero and 14-step-trap *magnitudes*
-  are provisional until regenerated; the *qualitative* interdot-observability finding stands.
-- **Goal-directed policy layer (Section 6b)** — the active-vs-raster evidence blocking this is
-  now resolved (independently re-verified, corrected numbers in). Still blocked on the
-  goal-directed-criterion claim, which remains unverified — supply the actual attempted
-  implementation to check it the same way. The structural gap and fix proposal are real and
-  ready to build once that's resolved.
-- **Verify Chat IV's (this session's) own claims get the same scrutiny going forward** —
-  general process note, not a specific item: this round caught one fabricated quote and one
-  overstated blanket claim from cross-chat narrative summaries. Any claim entering the primer
-  from outside this session's own verified code/data should be marked provisional until checked
-  the same way.
+**Closed since the earlier list:** Claim 2's sweep and baseline (Section 0.3); the discrete-state
+collapse, tempering, JAX Jacobian, temperature convention (Sections 4c–4e); multi-seed robustness
+(200 fresh seeds, Section 0.2); the blue-protected-resample and 5-seed Phase-2 items (not pursued,
+Section 6 banner); the landscape re-run at corrected `T` (superseded by the v2 benchmark).
 
-**Everything below is unchanged in substance:**
-- **Outer relocation/diversification trigger (Sections 5, 5b)** — needed for two distinct
-  failure signatures (IG→0 aliasing vs. narrow-but-nonzero greedy trapping). Not yet built.
-- **Exact stratification scheme** for coupling-term particle seeding (Section 7b) — range,
-  distribution shape, number of strata not yet numerically specified beyond current defaults.
-- **`p_conf`/`ε` derivation** — `N`'s derivation is settled (Section 6a); `p_conf`/`ε`
-  (Section 8) still need equivalent treatment.
-- **Distance-to-boundary dimensionality** (Section 6a) — per-dot vector vs. single scalar, not
-  yet decided.
-- **`w(t)` dynamic-range schedule** (Section 5a) — needs re-derivation against the corrected
-  joint-entropy bound; currently run with fixed equal weights as a placeholder.
-- **`algorithm='default'` vs. `brute_force` at 3+-state near-degenerate points** (Section 4b) —
-  500-point spot check passed but didn't cover triple points specifically.
-- **QArray+ public release** (Section 3) — check periodically.
-- **`raster_scan.py`'s actuation-quiescence signal** — likely non-functional on a real
-  (non-repeated-point) grid; needs a decision between guard-A-only or a redefined guard-B
-  signal.
-- **Persistent discrete-state schema field** (downgraded from Section 4d, no longer blocking)
-  — worth considering as a future architectural cleanup for explicit inspectability, not
-  currently required.
-- **Full-scale run** (200 particles, primer's original target) — not yet attempted; current
-  validated runs are at 10–40 particles. JAX Jacobian rewrite (4c) makes this more tractable
-  than the FD version would have been, but per-step cost at 200 particles × 50 candidates has
-  not yet been re-benchmarked with the analytic Jacobian in place.
-- **Claim 2's actual coupling-strength sweep and naive-decoupled baseline comparison** — not
-  yet run; current work has focused on getting the single-run estimator itself trustworthy
-  first.
-- **Verification-hygiene:** confirm the "Nature Electronics" venue for Schuff et al.
-  (Section 1) before citing it that specifically; a final pass cross-referencing this project's
-  related-work list against QADAPT's own citations.
+**Experiments deliberately NOT done (roadmap; say so in the paper):**
+- **Telegraph noise and charge-latching mismatch arms** — design work not started; a latching arm
+  would be a deliberate scope decision (Section 2), not an automatic consequence of QArray+.
+- **Acquisition on the full 9-D information** for the offsets filter, and a prior matched to the
+  offset magnitude (each needs a new pre-registered spec and fresh seeds).
+- **Adaptive relocation trigger** for the narrow-information trap (Sections 5, 5b) — not built.
+- **Protocol mode for offsets** (a short per-gate 1-D calibration scan), reported separately because
+  it costs measurements.
 
-**Resolved since the last version of this primer** (changelog): the discrete-occupation-state
-collapse, diagnosed *and* fixed *and* validated (4d, superseding the earlier "fix agreed, not
-yet implemented" status); the feasibility-boundary hypothesis for particle divergence, tested
-and refuted (4d); the analytic JAX Jacobian rewrite, done and validated against the real rust
-backend (4c); the temperature-convention bug and `vg_range` coverage gap, fixed (4e); the
-Section 5 candidate-proposal gap (deterministic Phase-0 sweep), fixed; the
-fresh-QArrayEnv-per-candidate performance risk (Section 9), confirmed real and fixed; the
-Schuff et al. citation, confirmed real (venue unconfirmed); Section 4d's blanket dismissal of
-likelihood tempering, corrected after direct testing falsified it. **New this round:** Section
-6b's active-vs-raster claim, independently re-verified against real supplied artifacts (script,
-raw traces, code snapshot) and re-run directly against the current pipeline — original numbers
-found to be ~2.5× inflated by the (now-fixed) 4d collapse bug, corrected numbers (mean gap ≈10,
-6/6 seeds) now stand as genuine evidence for Claim 1. Section 6b's *other* empirical claim
-(goal-directed-criterion failure) remains open — not yet supplied for checking, still marked
-unverified rather than settled.
+**Known limitations to state plainly in the paper (each has its evidence in Section 0):**
+`E_cm` is assumed known and mismatching it breaks calibration through an `E_c`/`C_cross` scale
+degeneracy (remedy exists, ~4× slower, the `E_c` prior being correct by construction); gate offsets
+are only partly remedied (augmented filter mildly overconfident at magnitude 1, clearly at 2, and
+costs margin at zero offsets); T×0.5 is borderline; `T×2` "holds" only in the conservative
+direction; Claim 1's success metric cannot separate the arms (1.00 everywhere), so the case rests on
+calibration and margin; Claim 2's zero-coupling margin check was a partial miss.
+
+**Still-open design items carried from the early list (unchanged in substance):**
+- **`p_conf`/`ε` derivation** and the distance-to-boundary dimensionality (Sections 6a, 8) — only
+  relevant if the phase-switch machinery is revived.
+- **`w(t)` schedule** (Section 5a): fixed equal weights in all reported runs.
+- **`algorithm='default'` vs `brute_force`** at triple points (Section 4b) — 500-point spot check
+  passed, triple points not specifically covered.
+- **QArray+ public release** (Section 3) — check before the writing phase ends.
+- **`ground_state_open` per-call cost** (Section 9) — inferred, not profiled.
+- **Persistent discrete-state schema field** — optional cleanup, not required.
+- **Verification hygiene:** confirm the "Nature Electronics" venue for Schuff et al. (Section 1);
+  cross-check the related-work list against QADAPT's citations; any claim entering this primer from
+  outside verified code or data stays provisional until checked.
+
+**Administrative:** arXiv endorsement and the Basis application; final reproduction on QBraid
+(`bash reproduce.sh check`, then `full`, then `tables`); repo cleanup, pinned environment and
+release on Nov 14–15.
+
+---
 
 ---
 
@@ -891,3 +1257,37 @@ just confirm or deny the claim — it separated a real effect from a collapse-bu
 had been inflating it, and the corrected number is more defensible than the original unchecked
 one could ever have been. The lesson isn't "distrust other sessions" — it's that verification
 against real artifacts is what makes a claim usable at all, in either direction.
+
+**This round's version of the same lesson: running code finds things reviewing it doesn't, and
+a hypothesis is cheap to kill before it's built on.** Several real bugs in this round
+(Section 6b's stale-Jacobian imports, the shared blue/red threshold, a `soft_prediction` caching
+bug) were only found because the code was actually executed against the real `qarray`/`jax`
+stack, not because anyone reasoned their way to suspecting them — each looked fine on inspection.
+The reverse also held: a plausible, well-argued mechanism (acquisition quality forcing tempering
+to throttle) was treated as a hypothesis requiring a cheap diagnostic check before any fix was
+built around it, and the check disconfirmed it — which meant the actual fix (periodic forced
+resample) didn't need to touch acquisition logic at all, avoiding a redesign aimed at the wrong
+cause. A second cross-check caught this round's own error too: an initial read of the forced-
+resample result ("not clearly moving") came from measuring the wrong time window and was wrong;
+re-examining the full trajectory rather than a single before/after delta corrected it. The
+standing rule hasn't changed, just been reconfirmed under more moving parts at once: a claim —
+including this session's own first-pass diagnostic — is provisional until checked against a
+real run or a real re-read of the code, regardless of how sound the reasoning behind it sounds.
+
+**Lessons added in the 2026-11 programme (same rule, new evidence):**
+- *A pre-registered prediction is worth most when it fails.* The offsets filter passed its dev
+  stopping rule (trimmed `m2` 8.3) and then partly failed on fresh seeds (magnitude 1: one offset's
+  coverage 0.70 against 0.75; magnitude 2: clearly). The dev result had been optimistic on ten
+  seeds; the fresh-seed table, not the dev table, is what goes in the paper.
+- *Diagnose before building.* Offset labels updated only by resampling failed; labels set to the
+  truth worked (so the shifted paths were correct), the 9-D Fisher spectrum and the exact reference
+  posterior showed the target was attainable, and only then was the augmented-state filter written.
+  Reading the same move off a reference posterior is what diagnosed seed 152 earlier.
+- *Signs and conventions are where errors hide:* a margin-ratio sign error ("better" rows that were
+  actually worse) was caught by the reader and corrected; keep "larger margin = worse" in every table
+  header.
+- *Environment, not method:* a container recycle changed hardware and moved a stored seed's result by
+  1e-14 (then chaotically); drivers must be resumable and controls rerun together; a driver launched
+  without the virtual environment ran 12 minutes of failing jobs before anyone noticed — check the
+  first job's log before waiting.
+

@@ -1,0 +1,150 @@
+% fig_overview.tex  --  needs: \usepackage{tikz,bm,amsmath};  \usetikzlibrary{arrows.meta}
+% needs macros: \nd \ngate \IGB \IGF \vstar \ntarget \argmax  (as in the paper preamble)
+% geometry (panels b, d) and the illustrative glyphs (panel c) come from fig_overview_geometry.tex,
+% written by viz/fig_overview_geometry.py from the project's QArray code; re-run it if the device or the code changes.
+\input{fig_overview_geometry.tex}
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    font=\small,
+    panel/.style={font=\bfseries\small, anchor=north west, text=black!85},
+    card/.style={rectangle, rounded corners=4pt, draw=black!22, fill=gray!3, thick},
+    stepbox/.style={rectangle, rounded corners=3.5pt, draw=black!55, fill=white, thick},
+    looparr/.style={->, very thick, teal!75!black},
+    lbl/.style={font=\scriptsize, text=black!75}
+]
+
+%% ------------------------------------------------------------------ (a) array
+\draw[card] (0, 4.6) rectangle (7.7, 9.3);
+\node[panel] at (0.2, 9.15) {(a) Quantum-dot array ($\nd$ dots, $\ngate$ gates)};
+
+\begin{scope}[shift={(1.6, 5.1)}]
+    % lattice 4 x 3 : column x = 1.5 c, row y = 1.2 r ; row r = 2 is the top row
+    \foreach \c in {0,1,2,3} { \foreach \r in {0,1,2} {
+        \ifnum\c<3 \draw[black!18, thick] (1.5*\c, 1.2*\r) -- (1.5*\c+1.5, 1.2*\r); \fi
+        \ifnum\r<2 \draw[black!18, thick] (1.5*\c, 1.2*\r) -- (1.5*\c, 1.2*\r+1.2); \fi
+    }}
+    % highlighted block: dots 1,2 (top row, columns 0,1) and 4,3 (middle row, columns 0,1)
+    \draw[rounded corners=4pt, draw=orange!80!black, fill=orange!8, very thick, dashed] (-0.6, 0.55) rectangle (2.1, 3.0);
+    % couplings inside the block
+    \draw[very thick, blue!70!black] (0, 2.4) -- (1.5, 2.4);                          % 1 -- 2   (E_cm, DQD 1)
+    \draw[very thick, blue!70!black] (0, 1.2) -- (1.5, 1.2);                          % 4 -- 3   (E_cm, DQD 2)
+    \draw[very thick, red!75!black, dashed] (1.5, 2.4-0.23) -- (1.5, 1.2+0.23);       % 2 -- 3   (C_cross)
+    \node[lbl, text=blue!70!black, above] at (0.75, 2.4) {$E_{\mathrm{cm}}$};
+    \node[lbl, text=blue!70!black, above] at (0.75, 1.2) {$E_{\mathrm{cm}}$};
+    \node[lbl, text=red!75!black, left] at (1.4, 1.8) {$C_{\mathrm{cross}}$};
+    % dots with their plunger gates
+    \foreach \c in {0,1,2,3} { \foreach \r in {0,1,2} {
+        \pgfmathtruncatemacro{\act}{(\c<2 && \r>0) ? 1 : 0}
+        \ifnum\act=1
+            \draw[very thick, blue!70!black, fill=blue!14] (1.5*\c, 1.2*\r) circle (0.23);
+            \draw[thick, black!75] (1.5*\c, 1.2*\r+0.23) -- (1.5*\c, 1.2*\r+0.37);
+            \draw[thick, black!75] (1.5*\c-0.14, 1.2*\r+0.37) -- (1.5*\c+0.14, 1.2*\r+0.37);
+        \else
+            \draw[thick, black!45, fill=gray!12] (1.5*\c, 1.2*\r) circle (0.21);
+            \draw[thick, black!40] (1.5*\c, 1.2*\r+0.21) -- (1.5*\c, 1.2*\r+0.34);
+            \draw[thick, black!40] (1.5*\c-0.13, 1.2*\r+0.34) -- (1.5*\c+0.13, 1.2*\r+0.34);
+        \fi
+    }}
+    \node[lbl, text=black!85] at (0, 2.4) {1};  \node[lbl, text=black!85] at (1.5, 2.4) {2};
+    \node[lbl, text=black!85] at (1.5, 1.2) {3};  \node[lbl, text=black!85] at (0, 1.2) {4};
+\end{scope}
+
+%% ------------------------------------------------------------------ (b) inter-pair coupling
+\draw[card] (8.0, 4.6) rectangle (17.4, 9.3);
+\node[panel] at (8.2, 9.15) {(b) Inter-pair coupling};
+
+\begin{scope}[shift={(9.1, 5.05)}]
+    \node[lbl, above] at (\GeomBSide/2, \GeomBSide+0.05) {$(n_3,n_4)=(0,0)$};
+    \draw[fill=white, draw=black!45] (0,0) rectangle (\GeomBSide,\GeomBSide);
+    \begin{scope} \clip (0,0) rectangle (\GeomBSide,\GeomBSide); \GeomBEmpty \end{scope}
+    \node[lbl, below] at (\GeomBSide/2, 0) {$v_1$};
+    \node[lbl, left] at (0, \GeomBSide/2) {$v_2$};
+\end{scope}
+\draw[->, very thick, red!75!black] (12.45, 6.6) -- (13.55, 6.6);
+\begin{scope}[shift={(13.8, 5.05)}]
+    \node[lbl, above] at (\GeomBSide/2, \GeomBSide+0.05) {$(n_3,n_4)=(1,1)$};
+    \draw[fill=white, draw=black!45] (0,0) rectangle (\GeomBSide,\GeomBSide);
+    \begin{scope} \clip (0,0) rectangle (\GeomBSide,\GeomBSide); \GeomBGhost \GeomBLoaded \end{scope}
+    \GeomBArrow
+    \node[lbl, below] at (\GeomBSide/2, 0) {$v_1$};
+\end{scope}
+
+%% ------------------------------------------------------------------ (c) loop
+\draw[card] (0, 0) rectangle (12.6, 4.3);
+\node[panel] at (0.2, 4.15) {(c) Sequential active tuning loop ($t = 1, \dots, n$)};
+
+\node[stepbox, minimum width=2.55cm, minimum height=2.75cm] (b1) at (1.575, 2.0) {};
+\node[stepbox, minimum width=2.55cm, minimum height=2.75cm] (b2) at (4.725, 2.0) {};
+\node[stepbox, minimum width=2.55cm, minimum height=2.75cm] (b3) at (7.875, 2.0) {};
+\node[stepbox, minimum width=2.55cm, minimum height=2.75cm] (b4) at (11.025, 2.0) {};
+\node[font=\scriptsize\bfseries, text=black!85] at (1.575, 3.07) {1.\ Belief};
+\node[font=\scriptsize\bfseries, text=black!85] at (4.725, 3.07) {2.\ Acquire $\bm v_t$};
+\node[font=\scriptsize\bfseries, text=black!85] at (7.875, 3.07) {3.\ Read $\bm y_t$};
+\node[font=\scriptsize\bfseries, text=black!85] at (11.025, 3.07) {4.\ Update};
+
+% 1 belief: 40 Gaussians, opacity ~ weight, dashed = prior extent
+\begin{scope}[shift={(1.575, 1.95)}] \GlyphBelief \end{scope}
+\node[lbl] at (1.575, 0.98) {$\sum_i w_i\,\mathcal N(\bm\mu_i,\bm\Sigma_i)$};
+
+% 2 acquire: 20 candidates, one chosen
+\begin{scope}[shift={(4.725, 1.95)}]
+    \draw[black!35] (-1.02,-0.62) rectangle (1.02,0.62);
+    \GlyphCands
+    \fill[red!75!black] (\GlyphCandPick) circle (0.09);
+    \node[font=\scriptsize\bfseries, text=red!75!black, fill=white, inner sep=1pt, right=2pt] at (\GlyphCandPick) {$\bm v_t$};
+\end{scope}
+\node[lbl] at (4.725, 0.98) {$\argmax\,(\IGB + \IGF)$};
+
+% 3 read: integer charges k, readings y = k + eta (sigma = 0.05 of the level spacing)
+\begin{scope}[shift={(7.875, 1.95)}]
+    \foreach \k in {0,1,2} { \draw[black!25, dotted] (-0.98, {(\k-1)*\GlyphReadSpacing}) -- (0.98, {(\k-1)*\GlyphReadSpacing});
+                             \node[font=\scriptsize, text=black!60, left] at (-0.98, {(\k-1)*\GlyphReadSpacing}) {\k}; }
+    \GlyphRead
+\end{scope}
+\node[lbl] at (7.875, 0.98) {$\bm y_t=\bm k_t+\bm\eta_t$};
+
+% 4 update: weights before / after
+\begin{scope}[shift={(11.025, 1.95)}]
+    \GlyphWBefore \draw[black!70] (-0.82,0.14) -- (0.82,0.14);
+    \draw[->, thick, black!60] (0, 0.07) -- (0, -0.18);
+    \GlyphWAfter \draw[black!70] (-0.82,-0.62) -- (0.82,-0.62);
+\end{scope}
+\node[lbl] at (11.025, 0.98) {$w_i \to w_i'$};
+
+\draw[looparr] (b1.east) -- (b2.west);
+\draw[looparr] (b2.east) -- (b3.west);
+\draw[looparr] (b3.east) -- (b4.west);
+\draw[looparr] (b4.south) -- ++(0,-0.42) -| (b1.south);
+
+%% ------------------------------------------------------------------ (d) decision
+\draw[card] (12.9, 0) rectangle (17.4, 4.3);
+\node[panel] at (13.1, 4.15) {(d) Plug-in decision};
+
+\begin{scope}[shift={(13.8, 0.62)}]
+    \draw[fill=white, draw=black!45] (0,0) rectangle (\GeomDSide,\GeomDSide);
+    \begin{scope}
+        \clip (0,0) rectangle (\GeomDSide,\GeomDSide);
+        \GeomDLines
+        \GeomDPoly
+        \draw[thick, teal!70!black, dashed] (\GeomDCentre) circle (\GeomDRadius);
+    \end{scope}
+    \draw[<->, thick, teal!75!black] (\GeomDCentre) -- ++(\GeomDRadius,0) node[midway, above, font=\scriptsize] {$r$};
+    \draw[thick, red!75!black, dotted] (\GeomDStar) -- (\GeomDCentre) node[midway, above right=-2pt, font=\scriptsize] {$d$};
+    \node[font=\scriptsize\bfseries, text=teal!80!black] at (\GeomDCentre) {$+$};
+    \fill[red!75!black] (\GeomDStar) circle (2.4pt);
+    \node[font=\scriptsize\bfseries, text=red!75!black, above=1pt] at (\GeomDStar) {$\bm u^{\star}$};
+    \node[font=\scriptsize\bfseries, text=teal!80!black] at (\GeomDCentre) [shift={(0.05,-0.6)}] {$\ntarget$};
+    \node[lbl, below] at (\GeomDSide/2, 0) {$u_1$};
+    \node[lbl, left] at (0, \GeomDSide/2) {$u_2$};
+\end{scope}
+
+\end{tikzpicture}
+\caption{\textbf{Overview of physics-informed active cartographic tuning.}
+\textbf{(a)}~An array of $\nd$ quantum dots with $\ngate$ plunger gates, governed by unknown electrostatic parameters $\bm\theta\in\mathbb R^{p}$ (charging energies $\bm E_{\mathrm c}$, lever arms $\bm\alpha$, cross capacitance $C_{\mathrm{cross}}$); each plunger gate couples to its own dot only; the intra-pair coupling $E_{\mathrm{cm}}$, the readout noise $\sigma$ and the temperature scale $T$ are known. The dashed frame marks the sub-array evaluated in this work: two capacitively coupled double quantum dots (DQD$_1$: dots 1, 2; DQD$_2$: dots 3, 4) with $\bm\theta=(E_{\mathrm{c}1},E_{\mathrm{c}2},\alpha_1,\alpha_2,C_{\mathrm{cross}})$.
+\textbf{(b)}~Charge-stability lines of DQD$_1$ (QArray ground state, $v_1,v_2\in[0,16]$ V) for an illustrative device ($E_{\mathrm{c}1}=E_{\mathrm{c}2}=2.1$, $\alpha_1=\alpha_2=0.06$, $E_{\mathrm{cm}}=0.3$, $C_{\mathrm{cross}}=0.12$) before and after DQD$_2$ is loaded from $(n_3,n_4)=(0,0)$ to $(1,1)$; dashed: the lines with DQD$_2$ empty. Loading moves the triple point of DQD$_1$ by $\Delta v_2=1.0$ V and $\Delta v_1=0.0$ V (arrow), through $C_{\mathrm{cross}}$, which couples dots 2 and 3 only.
+\textbf{(c)}~At each step $t=1,\dots,n$: (1)~the belief $b_t(\bm\theta)$ is a weighted mixture of 40 Gaussians $\mathcal N(\bm\mu_i,\bm\Sigma_i)$ over $\bm\theta$ (opacity $\propto$ weight; dashed: extent of the prior); (2)~20 candidate gate voltages drawn uniformly from the gate box are scored by two-dial information gain, $\IGB+\IGF$, and the maximiser $\bm v_t$ (filled) is applied; (3)~the device returns $\bm y_t=\bm k_t+\bm\eta_t$, a sampled integer charge state $\bm k_t$ (circles) plus Gaussian noise with $\sigma=0.05$ (red dots, drawn at that scale); (4)~component weights are updated with adaptive tempering ($w_i\to w_i'$), component means and covariances by a Kalman update with statistical linearisation, the mixture is resampled when tempering engages or the effective sample size falls below half the number of components, and Metropolis--Hastings moves rejuvenate it after $n=10,20,40,60,80,100,120$ readings. Glyphs are schematic and carry no data.
+\textbf{(d)}~After $n$ readings the plug-in rule chooses $\vstar$ to maximise the belief-weighted Boltzmann probability of the target state $\ntarget=(1,1,1,1)$ and is graded on the true device: success if the true ground state at $\vstar$ is $\ntarget$, and margin $d/r$, where $d$ is the distance from $\bm u^{\star}=\bm C_{\mathrm g}\vstar$ (red dot) to the Chebyshev centre ($+$) of the true target polytope and $r$ its Chebyshev radius (dashed circle), in virtual-gate units $\bm u=\bm C_{\mathrm g}\bm v$ (one added electron $=1$). Shown is the plane $(u_1,u_2)$ through that centre ($u_3,u_4$ fixed) of the illustrative device over its full gate box; $\vstar$ is placed for illustration.}
+\label{fig:overview}
+\end{figure*}
